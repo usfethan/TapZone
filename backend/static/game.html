@@ -3,37 +3,49 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<title>Timing Bar</title>
+<title>Timing Bar (Levels)</title>
 <style>
   html,body{margin:0;height:100%;background:#0f1117;font-family:system-ui}
-  canvas{display:block;margin:0 auto;background:#141824; touch-action:manipulation;}
+  canvas{display:block;margin:0 auto;background:#141824;touch-action:manipulation;}
   .ui{
     position:fixed;top:12px;left:0;right:0;
     display:flex;justify-content:space-between;align-items:center;
-    padding:0 16px;color:#fff;font-weight:800;font-size:15px;
-    pointer-events:none;
+    padding:0 16px;color:#fff;font-weight:900;font-size:14px;
+    pointer-events:none;gap:10px;flex-wrap:wrap;
+  }
+  .pill{
+    display:inline-flex;gap:8px;align-items:center;
+    padding:6px 10px;border-radius:999px;
+    background:rgba(255,255,255,.08);
+    border:1px solid rgba(255,255,255,.10);
+  }
+  .banner{
+    position:fixed;top:54px;left:0;right:0;
+    display:flex;justify-content:center;pointer-events:none;
+  }
+  .banner span{
+    padding:8px 12px;border-radius:999px;
+    background:rgba(255,255,255,.10);
+    border:1px solid rgba(255,255,255,.12);
+    color:#fff;font-weight:1000;letter-spacing:.6px;
+    opacity:0;transform:scale(1);
   }
   .overlay{
-    position:fixed;inset:0;
-    display:none;align-items:center;justify-content:center;
+    position:fixed;inset:0;display:none;
+    align-items:center;justify-content:center;
     background:rgba(0,0,0,.45)
   }
   .panel{
     background:#1c2033;padding:18px 20px;border-radius:14px;
-    text-align:center;color:#fff;min-width:280px;
+    text-align:center;color:#fff;min-width:320px;
     border:1px solid rgba(255,255,255,.10);
     box-shadow:0 14px 40px rgba(0,0,0,.35);
   }
   .panel h3{margin:0 0 8px;font-size:18px}
-  .panel p{margin:0 0 10px;opacity:.9}
+  .panel p{margin:0 0 10px;opacity:.92}
   .tag{
-    display:inline-block;
-    margin-top:6px;
-    padding:6px 10px;
-    border-radius:999px;
-    background:rgba(255,255,255,.08);
-    font-weight:900;
-    letter-spacing:.3px;
+    display:inline-block;margin-top:6px;padding:6px 10px;border-radius:999px;
+    background:rgba(255,255,255,.08);font-weight:900;letter-spacing:.3px;
   }
   .btnrow{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:12px}
   button{
@@ -41,6 +53,7 @@
     background:#3b82f6;color:#fff;font-weight:900;cursor:pointer;
   }
   button.secondary{background:rgba(255,255,255,.10)}
+  button:disabled{opacity:.55;cursor:not-allowed}
   button:active{transform:scale(.99)}
   .small{font-size:12px;opacity:.75;margin-top:10px}
 </style>
@@ -48,9 +61,14 @@
 <body>
 
 <div class="ui">
-  <div>Score: <span id="score">0</span></div>
-  <div>Lives: <span id="lives">3</span> · Best: <span id="best">0</span></div>
+  <div class="pill">Score: <span id="score">0</span></div>
+  <div class="pill">Lives: <span id="lives">3</span></div>
+  <div class="pill">Level: <span id="level">1</span></div>
+  <div class="pill">Hits: <span id="hits">0</span>/<span id="req">5</span></div>
+  <div class="pill">Best: <span id="best">0</span></div>
 </div>
+
+<div class="banner"><span id="bannerText">LEVEL UP!</span></div>
 
 <canvas id="c"></canvas>
 
@@ -59,13 +77,11 @@
     <h3>Game Over</h3>
     <p>Your score: <span id="finalScore">0</span></p>
     <div class="tag" id="resultTag">—</div>
-
     <div class="btnrow">
       <button id="restartBtn">Restart</button>
       <button id="extraLifeBtn" class="secondary">Get +1 Life (Later: Rewarded Ad)</button>
     </div>
-
-    <div class="small">Tap/Click: stop the pointer · R: restart · Space: stop</div>
+    <div class="small">Tap/Click: stop · Space: stop · R: restart</div>
   </div>
 </div>
 
@@ -76,7 +92,12 @@
 
   const scoreEl = document.getElementById("score");
   const livesEl = document.getElementById("lives");
-  const bestEl = document.getElementById("best");
+  const levelEl = document.getElementById("level");
+  const hitsEl  = document.getElementById("hits");
+  const reqEl   = document.getElementById("req");
+  const bestEl  = document.getElementById("best");
+
+  const bannerEl = document.getElementById("bannerText");
 
   const overlay = document.getElementById("overlay");
   const finalScoreEl = document.getElementById("finalScore");
@@ -84,7 +105,12 @@
   const extraLifeBtn = document.getElementById("extraLifeBtn");
   const resultTag = document.getElementById("resultTag");
 
+  // ---------- Responsive ----------
   let W, H;
+  let barX = 40;
+  let barW = 0;
+  const barH = 18;
+
   function resize(){
     W = Math.min(innerWidth, 520);
     H = innerHeight;
@@ -95,54 +121,110 @@
   }
   addEventListener("resize", resize);
 
-  // Layout
-  let barX = 40;
-  let barW = 0;
-  let barH = 18;
-
-  // Save
-  let best = +localStorage.getItem("timing_best") || 0;
+  // ---------- Storage ----------
+  const K_BEST = "timing_best_levels_v2";
+  let best = +localStorage.getItem(K_BEST) || 0;
   bestEl.textContent = best;
 
-  // Feedback
-  let flash = 0; // success flash
-  let shake = 0; // miss shake
+  // ---------- Level rules ----------
+  const START_REQUIRED = 5;
+
+  // Normal levels: required hits increase each level.
+  // Hard levels (5,10,15...): required hits stays 5.
+  function isHardLevel(lv){ return (lv % 5) === 0; }
+  function requiredForLevel(lv){
+    return isHardLevel(lv) ? START_REQUIRED : (START_REQUIRED + (lv - 1));
+  }
+
+  // Normal level: tiny speed increase
+  const SPEED_MULT_NORMAL = 1.015; // +1.5%
+  // Hard level: ONLY target shrink
+  const HARD_SHRINK = 12;          // tune 8-16
+  const MIN_TARGET_W = 42;
+
+  // ---------- Colors ----------
+  const normalPalette = [
+    "#22c55e", // green
+    "#06b6d4", // cyan
+    "#38bdf8", // sky
+    "#f59e0b", // amber
+    "#8b5cf6", // violet
+    "#84cc16", // lime
+  ];
+  const hardReds = [
+    "#ef4444", // red
+    "#f97316", // orange-red
+    "#dc2626", // deep red
+    "#fb7185", // rose
+    "#b91c1c", // dark red
+  ];
+  function targetColor(lv){
+    if (isHardLevel(lv)) return hardReds[Math.floor(lv/5 - 1) % hardReds.length];
+    return normalPalette[(lv - 1) % normalPalette.length];
+  }
+
+  // ---------- Feedback ----------
+  let flash = 0;   // 0..1 success/level flash
+  let shake = 0;   // 0..1 miss shake
   let lastHitLabel = "—";
 
-  // Difficulty knobs
-  let speed = 240;           // pointer speed (px/s)
-  let targetW = 120;         // green zone width
-  const minTargetW = 42;
+  // Banner
+  let bannerTimer = 0; // seconds
+  let bannerText = "LEVEL UP!";
 
-  // Pointer
-  let pointer = 0;    // 0..barW
-  let dir = 1;
+  function showBanner(text){
+    bannerText = text;
+    bannerTimer = 0.9;
+  }
 
-  // Score & lives
+  // ---------- Game state ----------
   let score = 0;
   let lives = 3;
+
+  let level = 1;
+  let hitsThisLevel = 0;
+  let reqHits = requiredForLevel(level);
+
+  // Pointer
+  let pointer = 0; // 0..barW
+  let dir = 1;
+
+  // Difficulty
+  let speed = 240;    // pointer speed
+  let targetW = 120;  // target zone width
+
   let running = true;
   let gameOver = false;
-
-  // Prevent "free infinite lives" abuse: allow one extra-life per run
   let extraLifeUsed = false;
 
   function setHUD(){
     scoreEl.textContent = String(score);
     livesEl.textContent = String(lives);
+    levelEl.textContent = String(level);
+    hitsEl.textContent  = String(hitsThisLevel);
+    reqEl.textContent   = String(reqHits);
   }
 
   function reset(){
     score = 0;
     lives = 3;
-    speed = 240;
-    targetW = 120;
+
+    level = 1;
+    hitsThisLevel = 0;
+    reqHits = requiredForLevel(level);
+
     pointer = 0;
     dir = 1;
+
+    speed = 240;
+    targetW = 120;
 
     flash = 0;
     shake = 0;
     lastHitLabel = "—";
+
+    bannerTimer = 0;
+    bannerText = "LEVEL UP!";
 
     running = true;
     gameOver = false;
@@ -150,10 +232,8 @@
 
     overlay.style.display = "none";
     extraLifeBtn.disabled = false;
-    extraLifeBtn.style.opacity = "1";
 
     setHUD();
-    resultTag.textContent = "—";
     resize();
   }
 
@@ -161,56 +241,76 @@
     running = false;
     gameOver = true;
 
+    if (score > best){
+      best = score;
+      localStorage.setItem(K_BEST, String(best));
+      bestEl.textContent = String(best);
+    }
+
     finalScoreEl.textContent = String(score);
     resultTag.textContent = lastHitLabel;
     overlay.style.display = "flex";
+  }
 
-    if (score > best){
-      best = score;
-      localStorage.setItem("timing_best", String(best));
-      bestEl.textContent = String(best);
+  function levelUp(){
+    level += 1;
+    hitsThisLevel = 0;
+    reqHits = requiredForLevel(level);
+
+    // Apply rules:
+    if (isHardLevel(level)){
+      // Hard level: ONLY shrink target. No speed increase.
+      targetW = Math.max(MIN_TARGET_W, targetW - HARD_SHRINK);
+      showBanner("HARD LEVEL");
+    } else {
+      // Normal level: tiny speed increase. No target shrink.
+      speed *= SPEED_MULT_NORMAL;
+      showBanner("LEVEL UP!");
     }
+
+    flash = 1;
+    setHUD();
   }
 
   function onHit(){
-    // Perfect / Nice bonus
-    const targetStart = (barW - targetW) / 2;
-    const targetEnd = targetStart + targetW;
-    const center = (targetStart + targetEnd) / 2;
+    const start = (barW - targetW) / 2;
+    const end = start + targetW;
+
+    // Score bonus: Perfect / Nice / Normal
+    const center = (start + end) / 2;
     const dist = Math.abs(pointer - center);
     const perfectRadius = targetW * 0.12;
 
     let add = 1;
     if (dist <= perfectRadius){
-      add = 3;
-      lastHitLabel = "PERFECT +3";
+      add = 3; lastHitLabel = "PERFECT +3";
     } else if (dist <= perfectRadius * 2.2){
-      add = 2;
-      lastHitLabel = "NICE +2";
+      add = 2; lastHitLabel = "NICE +2";
     } else {
       lastHitLabel = "+1";
     }
 
     score += add;
-    // Difficulty ramp
-    speed += 18;
-    targetW = Math.max(minTargetW, targetW - 8);
+    hitsThisLevel += 1;
 
     flash = 1;
     setHUD();
+
+    if (hitsThisLevel >= reqHits){
+      levelUp(); // game does NOT stop
+    }
   }
 
   function onMiss(){
     lives -= 1;
     shake = 1;
     lastHitLabel = "MISS";
-
     setHUD();
 
     if (lives <= 0){
       endGame();
     } else {
-      // Small "reset" so it doesn't chain-miss instantly
+      // avoid chain-miss
       pointer = 0;
       dir = 1;
     }
@@ -220,10 +320,10 @@
     if (e) e.preventDefault();
     if (!running || gameOver) return;
 
-    const targetStart = (barW - targetW) / 2;
-    const targetEnd = targetStart + targetW;
+    const start = (barW - targetW) / 2;
+    const end = start + targetW;
 
-    if (pointer >= targetStart && pointer <= targetEnd) onHit();
+    if (pointer >= start && pointer <= end) onHit();
     else onMiss();
   }
 
@@ -238,8 +338,7 @@
   restartBtn.addEventListener("click", reset);
 
   extraLifeBtn.addEventListener("click", () => {
-    // Placeholder: later this is where a rewarded ad would grant +1 life.
-    // For now, we only allow it once per run.
+    // Placeholder: later rewarded ad grants +1 life
     if (!gameOver) return;
     if (extraLifeUsed) return;
 
@@ -247,11 +346,9 @@
     lives = 1;
     running = true;
     gameOver = false;
+
     overlay.style.display = "none";
-
     extraLifeBtn.disabled = true;
-    extraLifeBtn.style.opacity = "0.6";
-
     setHUD();
   });
 
@@ -263,13 +360,16 @@
 
     update(dt);
     draw();
-
     requestAnimationFrame(loop);
   }
 
   function update(dt){
     flash = Math.max(0, flash - dt * 6);
     shake = Math.max(0, shake - dt * 6);
+
+    if (bannerTimer > 0){
+      bannerTimer = Math.max(0, bannerTimer - dt);
+    }
 
     if (!running) return;
 
@@ -281,7 +381,7 @@
   }
 
   function draw(){
-    // Shake transform
+    // shake transform
     let sx = 0, sy = 0;
     if (shake > 0){
       const mag = 6 * shake;
@@ -290,57 +390,70 @@
     }
     ctx.setTransform(1,0,0,1,sx,sy);
 
-    // Background
     ctx.clearRect(0,0,W,H);
 
-    // Success flash overlay
+    // flash tint (uses current target color)
     if (flash > 0){
-      ctx.fillStyle = `rgba(34,197,94,${0.18 * flash})`;
+      ctx.fillStyle = hexToRgba(targetColor(level), 0.14 * flash);
       ctx.fillRect(0,0,W,H);
     }
 
     const barY = H * 0.52;
-    const targetStart = (barW - targetW) / 2;
+    const start = (barW - targetW) / 2;
 
-    // Bar base
+    // bar base
     ctx.fillStyle = "#2a2f4a";
     ctx.fillRect(barX, barY, barW, barH);
 
-    // Target zone
-    ctx.fillStyle = "#22c55e";
-    ctx.fillRect(barX + targetStart, barY, targetW, barH);
+    // target zone
+    ctx.fillStyle = targetColor(level);
+    ctx.fillRect(barX + start, barY, targetW, barH);
 
-    // Center mark
+    // center mark
     ctx.fillStyle = "rgba(0,0,0,.18)";
     ctx.fillRect(barX + (barW/2) - 1, barY, 2, barH);
 
-    // Pointer
+    // pointer
     ctx.fillStyle = "#e5e7eb";
     ctx.fillRect(barX + pointer - 3, barY - 7, 6, barH + 14);
 
-    // Instruction text
+    // instruction
     ctx.fillStyle = "rgba(255,255,255,.72)";
-    ctx.font = "800 12px system-ui";
+    ctx.font = "900 12px system-ui";
     ctx.textAlign = "center";
     ctx.fillText("Tap / Click to stop", W/2, barY + 52);
 
-    // Tiny "last result" label
+    // last result
     ctx.fillStyle = "rgba(255,255,255,.55)";
     ctx.font = "900 11px system-ui";
     ctx.fillText(lastHitLabel, W/2, barY + 72);
 
+    // banner (DOM)
+    if (bannerTimer > 0){
+      const t = bannerTimer;
+      const alpha = Math.min(1, t / 0.15);
+      const scale = 1 + (0.08 * Math.min(1, t / 0.2));
+      bannerEl.textContent = bannerText;
+      bannerEl.style.opacity = String(alpha);
+      bannerEl.style.transform = `scale(${scale.toFixed(3)})`;
+    } else {
+      bannerEl.style.opacity = "0";
+      bannerEl.style.transform = "scale(1)";
+    }
+
     ctx.setTransform(1,0,0,1,0,0);
   }
 
-  // FUTURE: rewarded ad hook (do nothing now)
-  // Later you will call the rewarded ad here, and on success:
-  // grantExtraLife();
-
-  function grantExtraLife(){
-    // This function is the one you'll call after a rewarded ad succeeds.
-    lives += 1;
-    setHUD();
+  function hexToRgba(hex, a){
+    const h = hex.replace("#","");
+    const r = parseInt(h.slice(0,2),16);
+    const g = parseInt(h.slice(2,4),16);
+    const b = parseInt(h.slice(4,6),16);
+    return `rgba(${r},${g},${b},${a})`;
   }
+
+  // FUTURE: rewarded ad hook (do nothing now)
+  // After rewarded success: lives += 1; setHUD();
 
   resize();
   reset();
