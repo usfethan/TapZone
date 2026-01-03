@@ -5,42 +5,43 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Timing Bar</title>
 <style>
-html,body{margin:0;height:100%;background:#0f1117;font-family:system-ui}
-canvas{display:block;margin:0 auto;background:#141824;touch-action:manipulation}
-.ui{
-  position:fixed;top:12px;left:0;right:0;
-  display:flex;justify-content:space-between;flex-wrap:wrap;
-  padding:0 16px;color:#fff;font-weight:800;font-size:14px;pointer-events:none
-}
-.pill{background:rgba(255,255,255,.08);border-radius:999px;padding:6px 10px}
-.banner{
-  position:fixed;top:52px;left:0;right:0;
-  text-align:center;font-weight:900;letter-spacing:.6px;
-  color:#fff;opacity:0;transform:scale(1);transition:.25s;
-  pointer-events:none
-}
-.overlay{
-  position:fixed;inset:0;display:none;
-  align-items:center;justify-content:center;
-  background:rgba(0,0,0,.45)
-}
-.panel{
-  background:#1c2033;padding:18px 20px;border-radius:14px;
-  color:#fff;text-align:center;min-width:280px
-}
-button{
-  margin-top:12px;padding:10px 14px;border:0;border-radius:12px;
-  background:#3b82f6;color:#fff;font-weight:900;cursor:pointer
-}
+  html,body{margin:0;height:100%;background:#0f1117;font-family:system-ui}
+  canvas{display:block;margin:0 auto;background:#141824;touch-action:manipulation}
+  .ui{
+    position:fixed;top:12px;left:0;right:0;
+    display:flex;justify-content:space-between;flex-wrap:wrap;
+    padding:0 16px;color:#fff;font-weight:800;font-size:14px;pointer-events:none;gap:10px;
+  }
+  .pill{background:rgba(255,255,255,.08);border-radius:999px;padding:6px 10px}
+  .banner{
+    position:fixed;top:52px;left:0;right:0;
+    text-align:center;font-weight:900;letter-spacing:.6px;
+    color:#fff;opacity:0;transform:scale(1);transition:.25s;pointer-events:none;
+  }
+  .overlay{
+    position:fixed;inset:0;display:none;align-items:center;justify-content:center;
+    background:rgba(0,0,0,.45)
+  }
+  .panel{
+    background:#1c2033;padding:18px 20px;border-radius:14px;
+    color:#fff;text-align:center;min-width:280px;
+    border:1px solid rgba(255,255,255,.10);
+    box-shadow:0 14px 40px rgba(0,0,0,.35);
+  }
+  button{
+    margin-top:12px;padding:10px 14px;border:0;border-radius:12px;
+    background:#3b82f6;color:#fff;font-weight:900;cursor:pointer
+  }
+  .small{margin-top:10px;opacity:.75;font-size:12px}
 </style>
 </head>
 <body>
 
 <div class="ui">
   <div class="pill">Score: <span id="score">0</span></div>
-  <div class="pill">Lives: <span id="lives">3</span></div>
   <div class="pill">Level: <span id="level">1</span></div>
   <div class="pill">Hits: <span id="hits">0</span>/<span id="req">5</span></div>
+  <div class="pill">Target: <span id="tw">120</span></div>
 </div>
 
 <div class="banner" id="banner">LEVEL UP</div>
@@ -50,144 +51,241 @@ button{
   <div class="panel">
     <h3>Game Over</h3>
     <p>Score: <span id="finalScore">0</span></p>
-    <button onclick="reset()">Restart</button>
+    <button onclick="resetGame()">Restart</button>
+    <div class="small">Later: extra life via rewarded ad</div>
   </div>
 </div>
 
 <script>
-const canvas = document.getElementById("c");
-const ctx = canvas.getContext("2d");
+(() => {
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d");
 
-let W,H;
-function resize(){
-  W=Math.min(innerWidth,520);
-  H=innerHeight;
-  canvas.width=W; canvas.height=H;
-}
-addEventListener("resize",resize);
-resize();
+  const scoreEl = document.getElementById("score");
+  const levelEl = document.getElementById("level");
+  const hitsEl  = document.getElementById("hits");
+  const reqEl   = document.getElementById("req");
+  const twEl    = document.getElementById("tw");
 
-// UI
-const scoreEl=document.getElementById("score");
-const livesEl=document.getElementById("lives");
-const levelEl=document.getElementById("level");
-const hitsEl=document.getElementById("hits");
-const reqEl=document.getElementById("req");
-const banner=document.getElementById("banner");
-const overlay=document.getElementById("overlay");
-const finalScore=document.getElementById("finalScore");
+  const banner = document.getElementById("banner");
+  const overlay = document.getElementById("overlay");
+  const finalScore = document.getElementById("finalScore");
 
-// Game state
-let score=0,lives=3,level=1,hits=0;
-let pointer=0,dir=1;
-let speed=240;
-let targetW=120;
-const MIN_TARGET=42;
-const SPEED_MULT=1.022;      // level başı hız artışı
-const HIT_SPEED_ADD=1.0;     // her hit sonrası minik artış
+  let W, H;
+  function resize(){
+    W = Math.min(innerWidth, 520);
+    H = innerHeight;
+    canvas.width = W;
+    canvas.height = H;
+  }
+  addEventListener("resize", resize);
+  resize();
 
-// Colors
-const normalColors=["#22c55e","#06b6d4","#38bdf8","#8b5cf6","#84cc16"];
-const hardColors=["#ef4444","#dc2626","#b91c1c","#fb7185"];
-function isHard(l){return l%5===0;}
-function targetColor(){
-  return isHard(level)
-    ? hardColors[Math.floor(level/5)%hardColors.length]
-    : normalColors[(level-1)%normalColors.length];
-}
-function requiredHits(){
-  return isHard(level)?5:(level+4);
-}
+  // -------- Rules --------
+  const START_REQUIRED = 5;
 
-// Banner
-let bannerTimer=0;
-function showBanner(text){
-  banner.textContent=text;
-  banner.style.opacity=1;
-  banner.style.transform="scale(1.1)";
-  bannerTimer=0.8;
-}
+  // Normal: required hits increases (5,6,7,8...)
+  // Hard (5,10,15...): required hits fixed 5
+  function isHard(lv){ return lv % 5 === 0; }
+  function requiredHits(lv){
+    return isHard(lv) ? START_REQUIRED : (START_REQUIRED + (lv - 1));
+  }
 
-// Reset
-function reset(){
-  score=0;lives=3;level=1;hits=0;
-  pointer=0;dir=1;
-  speed=240;targetW=120;
-  overlay.style.display="none";
-  updateUI();
-}
-function updateUI(){
-  scoreEl.textContent=score;
-  livesEl.textContent=lives;
-  levelEl.textContent=level;
-  hitsEl.textContent=hits;
-  reqEl.textContent=requiredHits();
-}
+  // Speed increases only on normal level-ups (hard level: no speed increase)
+  const SPEED_MULT_NORMAL = 1.022; // ~ +2.2% per normal level
+  const HIT_SPEED_ADD = 1.0;       // small per-hit increase (normal levels only)
 
-// Input
-function tap(){
-  if(lives<=0)return;
-  const start=(W-80-targetW)/2;
-  const end=start+targetW;
-  if(pointer>=start&&pointer<=end){
-    score+=1;
-    hits+=1;
-    if(!isHard(level)) speed+=HIT_SPEED_ADD;
-    if(hits>=requiredHits()){
-      level++;
-      hits=0;
-      if(isHard(level)){
-        targetW=Math.max(MIN_TARGET,targetW-12);
-        showBanner("HARD LEVEL");
-      }else{
-        speed*=SPEED_MULT;
-        showBanner("LEVEL UP");
+  // Target shrinking:
+  const MIN_TARGET_W = 38;
+  const SHRINK_NORMAL = 3;  // every level-up
+  const SHRINK_HARD_BONUS = 6; // extra shrink when entering hard level
+
+  // Colors
+  const normalColors = ["#22c55e","#06b6d4","#38bdf8","#8b5cf6","#84cc16","#f59e0b"];
+  const hardReds     = ["#ef4444","#dc2626","#b91c1c","#fb7185","#f97316"];
+  function targetColor(lv){
+    if (isHard(lv)) return hardReds[Math.floor(lv/5 - 1) % hardReds.length];
+    return normalColors[(lv - 1) % normalColors.length];
+  }
+
+  // -------- State --------
+  let score = 0;
+  let level = 1;
+  let hits = 0;
+
+  let pointer = 0;
+  let dir = 1;
+
+  let speed = 240;
+  let targetW = 120;
+
+  let alive = true;
+
+  // Banner timer
+  let bannerTimer = 0;
+  function showBanner(text){
+    banner.textContent = text;
+    banner.style.opacity = 1;
+    banner.style.transform = "scale(1.1)";
+    bannerTimer = 0.85;
+  }
+
+  function updateUI(){
+    scoreEl.textContent = String(score);
+    levelEl.textContent = String(level);
+    hitsEl.textContent = String(hits);
+    reqEl.textContent = String(requiredHits(level));
+    twEl.textContent = String(targetW);
+  }
+
+  function gameOver(){
+    alive = false;
+    finalScore.textContent = String(score);
+    overlay.style.display = "flex";
+  }
+
+  // Level up without pausing the game
+  function levelUp(){
+    level += 1;
+    hits = 0;
+
+    // Every level-up: shrink target a bit
+    targetW = Math.max(MIN_TARGET_W, targetW - SHRINK_NORMAL);
+
+    if (isHard(level)){
+      // Entering hard level: extra shrink, red theme, no speed increase
+      targetW = Math.max(MIN_TARGET_W, targetW - SHRINK_HARD_BONUS);
+      showBanner("HARD LEVEL");
+    } else {
+      // Normal level: small speed increase
+      speed *= SPEED_MULT_NORMAL;
+      showBanner("LEVEL UP");
+    }
+
+    updateUI();
+  }
+
+  function tap(){
+    if (!alive) return;
+
+    const barW = W - 80;
+    const start = (barW - targetW) / 2;
+    const end = start + targetW;
+
+    // hit?
+    if (pointer >= start && pointer <= end){
+      score += 1;
+      hits += 1;
+
+      // small per-hit speed increase only on normal levels
+      if (!isHard(level)) speed += HIT_SPEED_ADD;
+
+      if (hits >= requiredHits(level)){
+        levelUp();
+      } else {
+        updateUI();
+      }
+    } else {
+      // single life: miss = game over
+      gameOver();
+    }
+  }
+
+  canvas.addEventListener("mousedown", tap);
+  canvas.addEventListener("touchstart", (e) => { e.preventDefault(); tap(); }, {passive:false});
+  addEventListener("keydown", (e) => {
+    if (e.key === " " && alive) tap();
+    if ((e.key === "r" || e.key === "R")) resetGame();
+  });
+
+  // Expose reset for button
+  window.resetGame = function(){
+    score = 0;
+    level = 1;
+    hits = 0;
+
+    pointer = 0;
+    dir = 1;
+
+    speed = 240;
+    targetW = 120;
+
+    alive = true;
+
+    overlay.style.display = "none";
+    bannerTimer = 0;
+    banner.style.opacity = 0;
+    banner.style.transform = "scale(1)";
+
+    updateUI();
+  };
+
+  // Loop
+  let last = performance.now();
+  function loop(now){
+    const dt = Math.min(0.033, (now - last) / 1000);
+    last = now;
+
+    // update banner fade
+    if (bannerTimer > 0){
+      bannerTimer -= dt;
+      if (bannerTimer <= 0){
+        banner.style.opacity = 0;
+        banner.style.transform = "scale(1)";
       }
     }
-  }else{
-    lives--;
-    if(lives<=0){
-      finalScore.textContent=score;
-      overlay.style.display="flex";
+
+    if (alive){
+      const barW = W - 80;
+      pointer += dir * speed * dt;
+      if (pointer <= 0 || pointer >= barW){
+        dir *= -1;
+        pointer = Math.max(0, Math.min(barW, pointer));
+      }
     }
+
+    draw();
+    requestAnimationFrame(loop);
   }
+
+  function draw(){
+    ctx.clearRect(0,0,W,H);
+
+    const barX = 40;
+    const barW = W - 80;
+    const barY = H * 0.55;
+    const barH = 18;
+
+    // bar base
+    ctx.fillStyle = "#2a2f4a";
+    ctx.fillRect(barX, barY, barW, barH);
+
+    // target zone
+    const start = (barW - targetW) / 2;
+    ctx.fillStyle = targetColor(level);
+    ctx.fillRect(barX + start, barY, targetW, barH);
+
+    // center mark
+    ctx.fillStyle = "rgba(0,0,0,.18)";
+    ctx.fillRect(barX + (barW/2) - 1, barY, 2, barH);
+
+    // pointer
+    ctx.fillStyle = "#e5e7eb";
+    ctx.fillRect(barX + pointer - 3, barY - 7, 6, barH + 14);
+
+    // hint
+    ctx.fillStyle = "rgba(255,255,255,.72)";
+    ctx.font = "900 12px system-ui";
+    ctx.textAlign = "center";
+    ctx.fillText("Tap / Click to stop", W/2, barY + 52);
+  }
+
   updateUI();
-}
-canvas.addEventListener("mousedown",tap);
-canvas.addEventListener("touchstart",e=>{e.preventDefault();tap()},{passive:false});
-
-// Loop
-let last=performance.now();
-function loop(now){
-  const dt=Math.min(0.033,(now-last)/1000);
-  last=now;
-
-  pointer+=dir*speed*dt;
-  if(pointer<=0||pointer>=W-80){dir*=-1;}
-
-  if(bannerTimer>0){
-    bannerTimer-=dt;
-    if(bannerTimer<=0){
-      banner.style.opacity=0;
-      banner.style.transform="scale(1)";
-    }
-  }
-
-  draw();
   requestAnimationFrame(loop);
-}
-function draw(){
-  ctx.clearRect(0,0,W,H);
-  const barY=H*0.55;
-  ctx.fillStyle="#2a2f4a";
-  ctx.fillRect(40,barY,W-80,18);
-  ctx.fillStyle=targetColor();
-  ctx.fillRect(40+(W-80-targetW)/2,barY,targetW,18);
-  ctx.fillStyle="#fff";
-  ctx.fillRect(40+pointer-3,barY-7,6,32);
-}
-updateUI();
-requestAnimationFrame(loop);
+
+  // FUTURE: rewarded ad hook:
+  // On rewarded success, you could set alive=true again and resume (e.g., grant 1 extra life).
+})();
 </script>
 </body>
 </html>
