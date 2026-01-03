@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="tr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
@@ -10,7 +10,7 @@
   .ui{
     position:fixed;top:12px;left:0;right:0;
     display:flex;justify-content:space-between;align-items:center;
-    padding:0 16px;color:#fff;font-weight:700;font-size:15px;
+    padding:0 16px;color:#fff;font-weight:800;font-size:15px;
     pointer-events:none;
   }
   .overlay{
@@ -20,7 +20,7 @@
   }
   .panel{
     background:#1c2033;padding:18px 20px;border-radius:14px;
-    text-align:center;color:#fff;min-width:260px;
+    text-align:center;color:#fff;min-width:280px;
     border:1px solid rgba(255,255,255,.10);
     box-shadow:0 14px 40px rgba(0,0,0,.35);
   }
@@ -32,23 +32,24 @@
     padding:6px 10px;
     border-radius:999px;
     background:rgba(255,255,255,.08);
-    font-weight:800;
+    font-weight:900;
     letter-spacing:.3px;
   }
+  .btnrow{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:12px}
   button{
-    margin-top:14px;padding:10px 14px;
-    border:0;border-radius:12px;
-    background:#3b82f6;color:#fff;
-    font-weight:800; cursor:pointer;
+    padding:10px 14px;border:0;border-radius:12px;
+    background:#3b82f6;color:#fff;font-weight:900;cursor:pointer;
   }
+  button.secondary{background:rgba(255,255,255,.10)}
   button:active{transform:scale(.99)}
+  .small{font-size:12px;opacity:.75;margin-top:10px}
 </style>
 </head>
 <body>
 
 <div class="ui">
   <div>Score: <span id="score">0</span></div>
-  <div>Best: <span id="best">0</span></div>
+  <div>Lives: <span id="lives">3</span> · Best: <span id="best">0</span></div>
 </div>
 
 <canvas id="c"></canvas>
@@ -56,10 +57,15 @@
 <div class="overlay" id="overlay">
   <div class="panel">
     <h3>Game Over</h3>
-    <p>Skorun: <span id="finalScore">0</span></p>
+    <p>Your score: <span id="finalScore">0</span></p>
     <div class="tag" id="resultTag">—</div>
-    <div><button id="restartBtn">Tekrar</button></div>
-    <p style="margin-top:12px;font-size:12px;opacity:.7">Tık/Dokun: durdur • R: tekrar</p>
+
+    <div class="btnrow">
+      <button id="restartBtn">Restart</button>
+      <button id="extraLifeBtn" class="secondary">Get +1 Life (Later: Rewarded Ad)</button>
+    </div>
+
+    <div class="small">Tap/Click: stop the pointer · R: restart · Space: stop</div>
   </div>
 </div>
 
@@ -67,11 +73,15 @@
 (() => {
   const canvas = document.getElementById("c");
   const ctx = canvas.getContext("2d");
+
   const scoreEl = document.getElementById("score");
+  const livesEl = document.getElementById("lives");
   const bestEl = document.getElementById("best");
+
   const overlay = document.getElementById("overlay");
   const finalScoreEl = document.getElementById("finalScore");
   const restartBtn = document.getElementById("restartBtn");
+  const extraLifeBtn = document.getElementById("extraLifeBtn");
   const resultTag = document.getElementById("resultTag");
 
   let W, H;
@@ -80,38 +90,52 @@
     H = innerHeight;
     canvas.width = W;
     canvas.height = H;
+    barX = 40;
+    barW = W - 80;
   }
   addEventListener("resize", resize);
-  resize();
 
   // Layout
   let barX = 40;
-  let barW = W - 80;
+  let barW = 0;
   let barH = 18;
 
-  // Game
-  let score = 0;
+  // Save
   let best = +localStorage.getItem("timing_best") || 0;
   bestEl.textContent = best;
 
-  let pointer = 0;    // 0..barW
-  let dir = 1;
+  // Feedback
+  let flash = 0; // success flash
+  let shake = 0; // miss shake
+  let lastHitLabel = "—";
 
   // Difficulty knobs
-  let speed = 260;           // pointer speed
+  let speed = 240;           // pointer speed (px/s)
   let targetW = 120;         // green zone width
   const minTargetW = 42;
 
-  // Feedback
-  let flash = 0; // 0..1 success flash
-  let shake = 0; // 0..1 fail shake
-  let lastHitLabel = "—";
+  // Pointer
+  let pointer = 0;    // 0..barW
+  let dir = 1;
 
+  // Score & lives
+  let score = 0;
+  let lives = 3;
   let running = true;
+  let gameOver = false;
+
+  // Prevent "free infinite lives" abuse: allow one extra-life per run
+  let extraLifeUsed = false;
+
+  function setHUD(){
+    scoreEl.textContent = String(score);
+    livesEl.textContent = String(lives);
+  }
 
   function reset(){
     score = 0;
-    speed = 240;        // biraz daha "oyun hissi" için yavaş başlat
+    lives = 3;
+    speed = 240;
     targetW = 120;
     pointer = 0;
     dir = 1;
@@ -119,70 +143,88 @@
     flash = 0;
     shake = 0;
     lastHitLabel = "—";
-    resultTag.textContent = "—";
 
     running = true;
-    overlay.style.display = "none";
-    scoreEl.textContent = "0";
+    gameOver = false;
+    extraLifeUsed = false;
 
-    // Recompute responsive layout
-    barX = 40;
-    barW = W - 80;
-    barH = 18;
+    overlay.style.display = "none";
+    extraLifeBtn.disabled = false;
+    extraLifeBtn.style.opacity = "1";
+
+    setHUD();
+    resultTag.textContent = "—";
+    resize();
   }
 
   function endGame(){
     running = false;
-    shake = 1;
+    gameOver = true;
 
-    finalScoreEl.textContent = score;
+    finalScoreEl.textContent = String(score);
     resultTag.textContent = lastHitLabel;
     overlay.style.display = "flex";
 
     if (score > best){
       best = score;
       localStorage.setItem("timing_best", String(best));
-      bestEl.textContent = best;
+      bestEl.textContent = String(best);
+    }
+  }
+
+  function onHit(){
+    // Perfect / Nice bonus
+    const targetStart = (barW - targetW) / 2;
+    const targetEnd = targetStart + targetW;
+    const center = (targetStart + targetEnd) / 2;
+    const dist = Math.abs(pointer - center);
+    const perfectRadius = targetW * 0.12;
+
+    let add = 1;
+    if (dist <= perfectRadius){
+      add = 3;
+      lastHitLabel = "PERFECT +3";
+    } else if (dist <= perfectRadius * 2.2){
+      add = 2;
+      lastHitLabel = "NICE +2";
+    } else {
+      lastHitLabel = "+1";
+    }
+
+    score += add;
+    // Difficulty ramp
+    speed += 18;
+    targetW = Math.max(minTargetW, targetW - 8);
+
+    flash = 1;
+    setHUD();
+  }
+
+  function onMiss(){
+    lives -= 1;
+    shake = 1;
+    lastHitLabel = "MISS";
+
+    setHUD();
+
+    if (lives <= 0){
+      endGame();
+    } else {
+      // Small "reset" so it doesn't chain-miss instantly
+      pointer = 0;
+      dir = 1;
     }
   }
 
   function tap(e){
     if (e) e.preventDefault();
-    if (!running) return;
+    if (!running || gameOver) return;
 
     const targetStart = (barW - targetW) / 2;
     const targetEnd = targetStart + targetW;
 
-    if (pointer >= targetStart && pointer <= targetEnd){
-      // Perfect / Nice bonus
-      const center = (targetStart + targetEnd) / 2;
-      const dist = Math.abs(pointer - center);
-      const perfectRadius = targetW * 0.12; // %12
-
-      let add = 1;
-      if (dist <= perfectRadius){
-        add = 3;
-        lastHitLabel = "PERFECT +3";
-      } else if (dist <= perfectRadius * 2.2){
-        add = 2;
-        lastHitLabel = "NICE +2";
-      } else {
-        lastHitLabel = "+1";
-      }
-
-      score += add;
-      scoreEl.textContent = score;
-
-      // Difficulty ramp
-      speed += 18;
-      targetW = Math.max(minTargetW, targetW - 8);
-
-      // Feedback
-      flash = 1;
-    } else {
-      lastHitLabel = "MISS";
-      endGame();
-    }
+    if (pointer >= targetStart && pointer <= targetEnd) onHit();
+    else onMiss();
   }
 
   // Input
@@ -190,9 +232,28 @@
   canvas.addEventListener("touchstart", (e) => tap(e), {passive:false});
   addEventListener("keydown", (e) => {
     if (e.key === "r" || e.key === "R") reset();
-    if (e.key === " " ) tap();
+    if (e.key === " ") tap();
   });
+
   restartBtn.addEventListener("click", reset);
+
+  extraLifeBtn.addEventListener("click", () => {
+    // Placeholder: later this is where a rewarded ad would grant +1 life.
+    // For now, we only allow it once per run.
+    if (!gameOver) return;
+    if (extraLifeUsed) return;
+
+    extraLifeUsed = true;
+    lives = 1;
+    running = true;
+    gameOver = false;
+    overlay.style.display = "none";
+
+    extraLifeBtn.disabled = true;
+    extraLifeBtn.style.opacity = "0.6";
+
+    setHUD();
+  });
 
   // Loop
   let last = performance.now();
@@ -207,14 +268,12 @@
   }
 
   function update(dt){
-    // feedback decay
     flash = Math.max(0, flash - dt * 6);
     shake = Math.max(0, shake - dt * 6);
 
     if (!running) return;
 
     pointer += dir * speed * dt;
-
     if (pointer <= 0 || pointer >= barW){
       dir *= -1;
       pointer = Math.max(0, Math.min(barW, pointer));
@@ -240,7 +299,6 @@
       ctx.fillRect(0,0,W,H);
     }
 
-    // Geometry
     const barY = H * 0.52;
     const targetStart = (barW - targetW) / 2;
 
@@ -252,7 +310,7 @@
     ctx.fillStyle = "#22c55e";
     ctx.fillRect(barX + targetStart, barY, targetW, barH);
 
-    // Subtle center mark (helps "skill")
+    // Center mark
     ctx.fillStyle = "rgba(0,0,0,.18)";
     ctx.fillRect(barX + (barW/2) - 1, barY, 2, barH);
 
@@ -260,20 +318,33 @@
     ctx.fillStyle = "#e5e7eb";
     ctx.fillRect(barX + pointer - 3, barY - 7, 6, barH + 14);
 
-    // Small label under bar
-    ctx.fillStyle = "rgba(255,255,255,.75)";
-    ctx.font = "700 12px system-ui";
+    // Instruction text
+    ctx.fillStyle = "rgba(255,255,255,.72)";
+    ctx.font = "800 12px system-ui";
     ctx.textAlign = "center";
-    ctx.fillText("Tık/Dokun: durdur", W/2, barY + 52);
+    ctx.fillText("Tap / Click to stop", W/2, barY + 52);
 
-    // reset transform
+    // Tiny "last result" label
+    ctx.fillStyle = "rgba(255,255,255,.55)";
+    ctx.font = "900 11px system-ui";
+    ctx.fillText(lastHitLabel, W/2, barY + 72);
+
     ctx.setTransform(1,0,0,1,0,0);
   }
 
+  // FUTURE: rewarded ad hook (do nothing now)
+  // Later you will call the rewarded ad here, and on success:
+  // grantExtraLife();
+
+  function grantExtraLife(){
+    // This function is the one you'll call after a rewarded ad succeeds.
+    lives += 1;
+    setHUD();
+  }
+
+  resize();
   reset();
   requestAnimationFrame(loop);
-
-  // FUTURE: rewarded ad hook (do nothing now)
 })();
 </script>
 </body>
