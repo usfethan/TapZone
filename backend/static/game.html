@@ -6,27 +6,42 @@
 <title>Timing Bar</title>
 <style>
   html,body{margin:0;height:100%;background:#0f1117;font-family:system-ui}
-  canvas{display:block;margin:0 auto;background:#141824}
+  canvas{display:block;margin:0 auto;background:#141824; touch-action:manipulation;}
   .ui{
     position:fixed;top:12px;left:0;right:0;
-    display:flex;justify-content:space-between;
-    padding:0 16px;color:#fff;font-weight:600
+    display:flex;justify-content:space-between;align-items:center;
+    padding:0 16px;color:#fff;font-weight:700;font-size:15px;
+    pointer-events:none;
   }
   .overlay{
     position:fixed;inset:0;
     display:none;align-items:center;justify-content:center;
-    background:rgba(0,0,0,.4)
+    background:rgba(0,0,0,.45)
   }
   .panel{
     background:#1c2033;padding:18px 20px;border-radius:14px;
-    text-align:center;color:#fff;min-width:240px
+    text-align:center;color:#fff;min-width:260px;
+    border:1px solid rgba(255,255,255,.10);
+    box-shadow:0 14px 40px rgba(0,0,0,.35);
+  }
+  .panel h3{margin:0 0 8px;font-size:18px}
+  .panel p{margin:0 0 10px;opacity:.9}
+  .tag{
+    display:inline-block;
+    margin-top:6px;
+    padding:6px 10px;
+    border-radius:999px;
+    background:rgba(255,255,255,.08);
+    font-weight:800;
+    letter-spacing:.3px;
   }
   button{
-    margin-top:12px;padding:10px 14px;
-    border:0;border-radius:10px;
+    margin-top:14px;padding:10px 14px;
+    border:0;border-radius:12px;
     background:#3b82f6;color:#fff;
-    font-weight:700
+    font-weight:800; cursor:pointer;
   }
+  button:active{transform:scale(.99)}
 </style>
 </head>
 <body>
@@ -42,121 +57,224 @@
   <div class="panel">
     <h3>Game Over</h3>
     <p>Skorun: <span id="finalScore">0</span></p>
-    <button onclick="reset()">Tekrar</button>
+    <div class="tag" id="resultTag">—</div>
+    <div><button id="restartBtn">Tekrar</button></div>
+    <p style="margin-top:12px;font-size:12px;opacity:.7">Tık/Dokun: durdur • R: tekrar</p>
   </div>
 </div>
 
 <script>
-const canvas = document.getElementById("c");
-const ctx = canvas.getContext("2d");
-const scoreEl = document.getElementById("score");
-const bestEl = document.getElementById("best");
-const overlay = document.getElementById("overlay");
-const finalScoreEl = document.getElementById("finalScore");
+(() => {
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d");
+  const scoreEl = document.getElementById("score");
+  const bestEl = document.getElementById("best");
+  const overlay = document.getElementById("overlay");
+  const finalScoreEl = document.getElementById("finalScore");
+  const restartBtn = document.getElementById("restartBtn");
+  const resultTag = document.getElementById("resultTag");
 
-let W,H;
-function resize(){
-  W=Math.min(innerWidth,420);
-  H=innerHeight;
-  canvas.width=W;
-  canvas.height=H;
-}
-addEventListener("resize",resize);
-resize();
-
-// Game state
-let score=0;
-let best=+localStorage.getItem("timing_best")||0;
-bestEl.textContent=best;
-
-let barX=40, barY=H/2, barW=W-80, barH=18;
-let targetW=120;
-let pointer=0;
-let dir=1;
-let speed=260;
-let running=true;
-
-function reset(){
-  score=0;
-  speed=260;
-  targetW=120;
-  pointer=0;
-  dir=1;
-  running=true;
-  overlay.style.display="none";
-  scoreEl.textContent=0;
-}
-reset();
-
-function tap(){
-  if(!running) return;
-
-  const targetStart=(barW-targetW)/2;
-  const targetEnd=targetStart+targetW;
-
-  if(pointer>=targetStart && pointer<=targetEnd){
-    score++;
-    speed+=20;
-    targetW=Math.max(40,targetW-8);
-    scoreEl.textContent=score;
-  }else{
-    endGame();
+  let W, H;
+  function resize(){
+    W = Math.min(innerWidth, 520);
+    H = innerHeight;
+    canvas.width = W;
+    canvas.height = H;
   }
-}
-addEventListener("mousedown",tap);
-addEventListener("touchstart",e=>{e.preventDefault();tap()},{passive:false});
+  addEventListener("resize", resize);
+  resize();
 
-function endGame(){
-  running=false;
-  finalScoreEl.textContent=score;
-  overlay.style.display="flex";
-  if(score>best){
-    best=score;
-    localStorage.setItem("timing_best",best);
-    bestEl.textContent=best;
+  // Layout
+  let barX = 40;
+  let barW = W - 80;
+  let barH = 18;
+
+  // Game
+  let score = 0;
+  let best = +localStorage.getItem("timing_best") || 0;
+  bestEl.textContent = best;
+
+  let pointer = 0;    // 0..barW
+  let dir = 1;
+
+  // Difficulty knobs
+  let speed = 260;           // pointer speed
+  let targetW = 120;         // green zone width
+  const minTargetW = 42;
+
+  // Feedback
+  let flash = 0; // 0..1 success flash
+  let shake = 0; // 0..1 fail shake
+  let lastHitLabel = "—";
+
+  let running = true;
+
+  function reset(){
+    score = 0;
+    speed = 240;        // biraz daha "oyun hissi" için yavaş başlat
+    targetW = 120;
+    pointer = 0;
+    dir = 1;
+
+    flash = 0;
+    shake = 0;
+    lastHitLabel = "—";
+    resultTag.textContent = "—";
+
+    running = true;
+    overlay.style.display = "none";
+    scoreEl.textContent = "0";
+
+    // Recompute responsive layout
+    barX = 40;
+    barW = W - 80;
+    barH = 18;
   }
-}
 
-let last=performance.now();
-function loop(now){
-  const dt=(now-last)/1000;
-  last=now;
+  function endGame(){
+    running = false;
+    shake = 1;
 
-  if(running){
-    pointer+=dir*speed*dt;
-    if(pointer<=0||pointer>=barW){
-      dir*=-1;
-      pointer=Math.max(0,Math.min(barW,pointer));
+    finalScoreEl.textContent = score;
+    resultTag.textContent = lastHitLabel;
+    overlay.style.display = "flex";
+
+    if (score > best){
+      best = score;
+      localStorage.setItem("timing_best", String(best));
+      bestEl.textContent = best;
     }
   }
 
-  draw();
+  function tap(e){
+    if (e) e.preventDefault();
+    if (!running) return;
+
+    const targetStart = (barW - targetW) / 2;
+    const targetEnd = targetStart + targetW;
+
+    if (pointer >= targetStart && pointer <= targetEnd){
+      // Perfect / Nice bonus
+      const center = (targetStart + targetEnd) / 2;
+      const dist = Math.abs(pointer - center);
+      const perfectRadius = targetW * 0.12; // %12
+
+      let add = 1;
+      if (dist <= perfectRadius){
+        add = 3;
+        lastHitLabel = "PERFECT +3";
+      } else if (dist <= perfectRadius * 2.2){
+        add = 2;
+        lastHitLabel = "NICE +2";
+      } else {
+        lastHitLabel = "+1";
+      }
+
+      score += add;
+      scoreEl.textContent = score;
+
+      // Difficulty ramp
+      speed += 18;
+      targetW = Math.max(minTargetW, targetW - 8);
+
+      // Feedback
+      flash = 1;
+    } else {
+      lastHitLabel = "MISS";
+      endGame();
+    }
+  }
+
+  // Input
+  canvas.addEventListener("mousedown", tap);
+  canvas.addEventListener("touchstart", (e) => tap(e), {passive:false});
+  addEventListener("keydown", (e) => {
+    if (e.key === "r" || e.key === "R") reset();
+    if (e.key === " " ) tap();
+  });
+  restartBtn.addEventListener("click", reset);
+
+  // Loop
+  let last = performance.now();
+  function loop(now){
+    const dt = Math.min(0.033, (now - last) / 1000);
+    last = now;
+
+    update(dt);
+    draw();
+
+    requestAnimationFrame(loop);
+  }
+
+  function update(dt){
+    // feedback decay
+    flash = Math.max(0, flash - dt * 6);
+    shake = Math.max(0, shake - dt * 6);
+
+    if (!running) return;
+
+    pointer += dir * speed * dt;
+
+    if (pointer <= 0 || pointer >= barW){
+      dir *= -1;
+      pointer = Math.max(0, Math.min(barW, pointer));
+    }
+  }
+
+  function draw(){
+    // Shake transform
+    let sx = 0, sy = 0;
+    if (shake > 0){
+      const mag = 6 * shake;
+      sx = (Math.random() * 2 - 1) * mag;
+      sy = (Math.random() * 2 - 1) * mag;
+    }
+    ctx.setTransform(1,0,0,1,sx,sy);
+
+    // Background
+    ctx.clearRect(0,0,W,H);
+
+    // Success flash overlay
+    if (flash > 0){
+      ctx.fillStyle = `rgba(34,197,94,${0.18 * flash})`;
+      ctx.fillRect(0,0,W,H);
+    }
+
+    // Geometry
+    const barY = H * 0.52;
+    const targetStart = (barW - targetW) / 2;
+
+    // Bar base
+    ctx.fillStyle = "#2a2f4a";
+    ctx.fillRect(barX, barY, barW, barH);
+
+    // Target zone
+    ctx.fillStyle = "#22c55e";
+    ctx.fillRect(barX + targetStart, barY, targetW, barH);
+
+    // Subtle center mark (helps "skill")
+    ctx.fillStyle = "rgba(0,0,0,.18)";
+    ctx.fillRect(barX + (barW/2) - 1, barY, 2, barH);
+
+    // Pointer
+    ctx.fillStyle = "#e5e7eb";
+    ctx.fillRect(barX + pointer - 3, barY - 7, 6, barH + 14);
+
+    // Small label under bar
+    ctx.fillStyle = "rgba(255,255,255,.75)";
+    ctx.font = "700 12px system-ui";
+    ctx.textAlign = "center";
+    ctx.fillText("Tık/Dokun: durdur", W/2, barY + 52);
+
+    // reset transform
+    ctx.setTransform(1,0,0,1,0,0);
+  }
+
+  reset();
   requestAnimationFrame(loop);
-}
-requestAnimationFrame(loop);
 
-function draw(){
-  ctx.clearRect(0,0,W,H);
-
-  barY=H/2;
-
-  // bar
-  ctx.fillStyle="#2a2f4a";
-  ctx.fillRect(barX,barY,barW,barH);
-
-  // target zone
-  ctx.fillStyle="#22c55e";
-  ctx.fillRect(
-    barX+(barW-targetW)/2,
-    barY,
-    targetW,
-    barH
-  );
-
-  // pointer
-  ctx.fillStyle="#e5e7eb";
-  ctx.fillRect(barX+pointer-3,barY-6,6,barH+12);
-}
+  // FUTURE: rewarded ad hook (do nothing now)
+})();
 </script>
 </body>
 </html>
