@@ -58,6 +58,15 @@ async def get_status_checks():
 # Include the router in the main app
 app.include_router(api_router)
 
+# Mount static files
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+# Serve the game at /api/game
+@api_router.get("/game")
+async def serve_game():
+    """Serve the HTML5 canvas game"""
+    return FileResponse(STATIC_DIR / "game.html", media_type="text/html")
+
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
