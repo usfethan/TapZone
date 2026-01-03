@@ -55,17 +55,17 @@ async def get_status_checks():
     status_checks = await db.status_checks.find().to_list(1000)
     return [StatusCheck(**status_check) for status_check in status_checks]
 
-# Include the router in the main app
-app.include_router(api_router)
-
-# Mount static files
-app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
-
 # Serve the game at /api/game
 @api_router.get("/game")
 async def serve_game():
     """Serve the HTML5 canvas game"""
     return FileResponse(STATIC_DIR / "game.html", media_type="text/html")
+
+# Include the router in the main app
+app.include_router(api_router)
+
+# Mount static files
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 app.add_middleware(
     CORSMiddleware,
